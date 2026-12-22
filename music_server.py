@@ -134,13 +134,18 @@ def play_audio():
     logger.info(f"Bắt đầu stream MP3 cho ESP32: '{query}'")
 
     def generate_mp3_stream():
-        # Chuyển mã sang MP3 128kbps, 44.1kHz, Mono, loại bỏ metadata ID3 thừa
-        cmd = [
+        # Dùng yt-dlp tải luồng gốc và đẩy qua pipe cho ffmpeg để tránh YouTube chặn 403
+        yt_cmd = [
+            "yt-dlp",
+            "-f", "bestaudio/best",
+            "--no-playlist",
+            "--quiet",
+            "-o", "-",
+            f"ytsearch1:{query}",
+        ]
+        ffmpeg_cmd = [
             "ffmpeg",
-            "-reconnect", "1",
-            "-reconnect_streamed", "1",
-            "-reconnect_delay_max", "5",
-            "-i", stream_url,
+            "-i", "pipe:0",
             "-vn",
             "-map_metadata", "-1",
             "-f", "mp3",
@@ -149,24 +154,34 @@ def play_audio():
             "-ac", "1",
             "pipe:1",
         ]
-        proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=4096
+        yt_proc = subprocess.Popen(
+            yt_cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
         )
+        ff_proc = subprocess.Popen(
+            ffmpeg_cmd,
+            stdin=yt_proc.stdout,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            bufsize=4096,
+        )
+        yt_proc.stdout.close()  # Cho phép yt_proc nhận tín hiệu SIGPIPE nếu ffmpeg dừng
+
         try:
             while True:
-                chunk = proc.stdout.read(2048)
+                chunk = ff_proc.stdout.read(2048)
                 if not chunk:
                     break
                 yield chunk
         except GeneratorExit:
             logger.info(f"ESP32 đã ngắt kết nối stream: '{query}'")
         finally:
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
+            for p in (ff_proc, yt_proc):
+                if p.poll() is None:
+                    p.terminate()
+                    try:
+                        p.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        p.kill()
 
     return Response(generate_mp3_stream(), mimetype="audio/mpeg")
 
