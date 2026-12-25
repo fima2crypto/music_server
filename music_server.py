@@ -1,3 +1,5 @@
+# MUSIC_KEY=doi-khoa-nay uvicorn music_api:app --host 0.0.0.0 --port 8000
+
 import json
 import logging
 import subprocess
